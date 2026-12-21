@@ -1,6 +1,27 @@
 const app=document.querySelector('#app'), modal=document.querySelector('#modal');
 let me=null,home=null,homes=[],tab='tasks',filter='all',register=false;
 let invite=new URLSearchParams(location.search).get('join');
+let theme='light';
+try{if(localStorage.getItem('domio-theme')==='dark')theme='dark'}catch{}
+function applyTheme(next){
+ theme=next==='dark'?'dark':'light';
+ document.documentElement.dataset.theme=theme;
+ const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.content=theme==='dark'?'#0c0d0e':'#f7f8f6';
+ try{localStorage.setItem('domio-theme',theme)}catch{}
+ document.querySelectorAll('[data-theme-label]').forEach(n=>{n.textContent=theme==='dark'?'Тёмная':'Светлая'});
+}
+function themeLabel(){const n=el('span','theme-label',theme==='dark'?'Тёмная':'Светлая');n.dataset.themeLabel='';return n}
+function themePicker(){
+ const choices=el('div','theme-options');for(const [v,label,detail] of [['light','Светлая','Белый фон'],['dark','Тёмная','Чёрный фон']]){
+  const b=button('',()=>{applyTheme(v);modal.close()},'theme-option');b.setAttribute('aria-pressed',String(theme===v));add(b,el('div','theme-preview '+v),el('strong','',label),el('span','',detail));choices.append(b)
+ }
+ dialog('Тема оформления',choices);
+}
+function themeControl(compact=false){
+ const b=button('',themePicker,compact?'ghost small theme-quick':'setting-button theme-control');
+ b.setAttribute('aria-label','Изменить тему оформления');if(!compact)b.append(glyph('settings'),el('span','','Тема оформления'));else b.append(el('span','','Тема'));
+ b.append(themeLabel());return b;
+}
 const roleNames={owner:'Владелец',admin:'Администратор',coordinator:'Организатор',reviewer:'Проверяющий',member:'Участник'};
 const roleInfo={owner:'Все права и управление ролями.',admin:'Создание и удаление задач, проверка фотоотчётов, приглашение участников.',coordinator:'Создание и назначение задач, просмотр всех задач.',reviewer:'Просмотр всех задач и фотоотчётов, принятие или возврат на доработку.',member:'Просмотр и выполнение доступных задач.'};
 function roleName(role){return roleNames[role]||roleNames.member}
@@ -29,12 +50,12 @@ function input(label,name,type='text',required=false){const w=el('div'),l=el('la
 function select(label,name,opts){const w=el('div'),s=el('select');s.name=name;for(const [v,t] of opts){const o=el('option','',t);o.value=v;s.append(o)}return add(w,el('label','',label),s)}
 function form(fields,txt,fn){const f=el('form'),err=el('p','error'),b=el('button','primary',txt);b.type='submit';add(f,...fields,err,b);f.onsubmit=async e=>{e.preventDefault();b.disabled=true;err.textContent='';try{await fn(new FormData(f))}catch(e){err.textContent=e.message}finally{b.disabled=false}};return f}
 function dialog(title,content){modal.replaceChildren(add(el('div','dialogtop'),el('h2','',title),button('×',()=>modal.close(),'ghost')),content);if(!modal.open)modal.showModal()}
-function auth(){const fields=[];if(register)fields.push(input('Ваше имя','name','text',true));fields.push(input('Номер телефона (+7…)','phone','tel',true),input('Пароль (от 8 символов)','password','password',true));app.replaceChildren(add(el('div','auth'),brand(),el('h1','',register?'Создайте аккаунт':'С возвращением!'),el('p','',invite?'Войдите, чтобы присоединиться к дому.':'Все домашние дела — в одном месте.'),form(fields,register?'Зарегистрироваться':'Войти',async fd=>{await api(register?'register':'login',Object.fromEntries(fd));await boot()}),button(register?'Уже есть аккаунт':'Создать аккаунт',()=>{register=!register;auth()},'ghost'),el('p','note','Номер используется как логин. SMS-подтверждения и восстановления пароля пока нет.')))}
+function auth(){const fields=[];if(register)fields.push(input('Ваше имя','name','text',true));fields.push(input('Номер телефона (+7…)','phone','tel',true),input('Пароль (от 8 символов)','password','password',true));app.replaceChildren(add(el('div','auth'),add(el('div','auth-top'),brand(),themeControl(true)),el('h1','',register?'Создайте аккаунт':'С возвращением!'),el('p','',invite?'Войдите, чтобы присоединиться к дому.':'Все домашние дела — в одном месте.'),form(fields,register?'Зарегистрироваться':'Войти',async fd=>{await api(register?'register':'login',Object.fromEntries(fd));await boot()}),button(register?'Уже есть аккаунт':'Создать аккаунт',()=>{register=!register;auth()},'ghost'),el('p','note','Номер используется как логин. SMS-подтверждения и восстановления пароля пока нет.')))}
 async function boot(){try{me=(await api('me')).user;if(!me)return auth();if(invite){try{const r=await api('join',{invite});invite=null;history.replaceState(null,'',location.pathname);return openHome(r.id)}catch(e){notify(e.message)}}homes=(await api('homes')).homes;if(homes.length===1){tab='tasks';filter='all';return openHome(homes[0].id)}await showHomes()}catch(e){notify(e.message)}}
 async function logout(){await api('logout',{});me=null;home=null;auth()}
 function layout(){const w=el('div','layout');app.replaceChildren(w);return w}
 function header(w){add(w,add(el('header','top'),brand(),button('Мои дома',showHomes,'ghost small')))}
-async function showHomes(){home=null;homes=(await api('homes')).homes;const w=layout();add(w,add(el('header','top'),brand(),button('Выйти',logout,'ghost small')),add(el('section','hero'),el('div','eyebrow','Ваше пространство'),el('h1','','Привет, '+me.name+'!'),el('p','','Создайте дом или присоединитесь к близким.')),add(el('div','section'),el('h2','','Мои дома'),button('+ Создать дом',()=>dialog('Создать дом',form([input('Название','name','text',true)],'Создать',async fd=>{const r=await api('create-home',Object.fromEntries(fd));modal.close();await openHome(r.id)})),'primary small')));const grid=el('div','homegrid');for(const h of homes)grid.append(button(h.name+' · '+roleName(h.role||(h.owner===me.id?'owner':'member')),()=>openHome(h.id),'homecard'));if(!homes.length)grid.append(el('div','card empty','Здесь появится ваш дом'));add(w,grid,add(el('div','section'),button('Вступить по приглашению',()=>dialog('Присоединиться',form([input('Ссылка или код','invite','text',true)],'Вступить',async fd=>{let code=String(fd.get('invite')).trim();try{code=new URL(code).searchParams.get('join')||code}catch{}const r=await api('join',{invite:code});modal.close();await openHome(r.id)})))))}
+async function showHomes(){home=null;homes=(await api('homes')).homes;const w=layout();add(w,add(el('header','top'),brand(),add(el('div','actions'),themeControl(true),button('Выйти',logout,'ghost small'))),add(el('section','hero'),el('div','eyebrow','Ваше пространство'),el('h1','','Привет, '+me.name+'!'),el('p','','Создайте дом или присоединитесь к близким.')),add(el('div','section'),el('h2','','Мои дома'),button('+ Создать дом',()=>dialog('Создать дом',form([input('Название','name','text',true)],'Создать',async fd=>{const r=await api('create-home',Object.fromEntries(fd));modal.close();await openHome(r.id)})),'primary small')));const grid=el('div','homegrid');for(const h of homes)grid.append(button(h.name+' · '+roleName(h.role||(h.owner===me.id?'owner':'member')),()=>openHome(h.id),'homecard'));if(!homes.length)grid.append(el('div','card empty','Здесь появится ваш дом'));add(w,grid,add(el('div','section'),button('Вступить по приглашению',()=>dialog('Присоединиться',form([input('Ссылка или код','invite','text',true)],'Вступить',async fd=>{let code=String(fd.get('invite')).trim();try{code=new URL(code).searchParams.get('join')||code}catch{}const r=await api('join',{invite:code});modal.close();await openHome(r.id)})))))}
 async function openHome(id){home=await api('home/'+id);renderHome()}
 function showInvite(){const link=location.origin+'/?join='+encodeURIComponent(home.home.invite);dialog('Пригласить в дом',add(el('div'),el('p','','Отправьте ссылку только знакомым участникам.'),el('div','invitebox',link),button('Скопировать ссылку',async()=>{await navigator.clipboard.writeText(link);notify('Ссылка скопирована')},'primary')))}
 function createTask(){const fields=[input('Название','title','text',true),input('Описание','description'),select('Кому назначить','assignee',[['','Любому участнику'],...home.members.map(m=>[m.id,m.name])]),input('Срок','due','date'),select('Фотоотчёт','required',[['','Необязательный'],['1','Обязательный']])];dialog('Новая задача',form(fields,'Добавить',async fd=>{const d=Object.fromEntries(fd);await api('create-task',{...d,home:home.home.id,required:!!d.required});modal.close();await openHome(home.home.id)}))}
@@ -81,9 +102,10 @@ function renderHome(){
  w.append(add(el('div','section'),el('h2','','Настройки дома')));const list=el('div','setting-list');
  if(allowed(h,'invite'))add(list,iconButton('Ссылка-приглашение','link',showInvite,'setting-button'),iconButton('Обновить ссылку','refresh',async()=>{if(confirm('Старая ссылка перестанет работать.')){await api('rotate-invite',{home:h.id});await openHome(h.id)}},'setting-button'));
  if(allowed(h,'roles'))add(list,iconButton('Управление ролями','members',()=>{tab='members';renderHome()},'setting-button'));
- add(list,iconButton('Роли и права','settings',roleGuide,'setting-button'),iconButton('Мои дома','home',showHomes,'setting-button'),iconButton('Выйти из аккаунта','logout',logout,'setting-button danger'));w.append(list)
+ add(list,themeControl(),iconButton('Роли и права','settings',roleGuide,'setting-button'),iconButton('Мои дома','home',showHomes,'setting-button'),iconButton('Выйти из аккаунта','logout',logout,'setting-button danger'));w.append(list)
  }
  const nav=el('nav','bottom');nav.setAttribute('aria-label','Разделы дома');for(const [s,n] of [['tasks','Задачи'],['members','Участники'],['settings','Настройки']]){const b=iconButton(n,s,()=>{tab=s;renderHome()},'nav-item'+(tab===s?' active':''));if(tab===s)b.setAttribute('aria-current','page');nav.append(b)}app.append(nav)
 }
 setInterval(async()=>{if(home&&!modal.open&&document.visibilityState==='visible'){try{await openHome(home.home.id)}catch{}}},30000);
+applyTheme(theme);
 boot();
