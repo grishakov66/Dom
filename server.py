@@ -123,6 +123,9 @@ class Handler(BaseHTTPRequestHandler):
       salt=secrets.token_hex(16);fallback=secrets.token_urlsafe(32);uid=c.execute('INSERT INTO users(phone,name,salt,password,max_id) VALUES(?,?,?,?,?)',('max:'+mid,name,salt,digest(fallback,salt),mid)).lastrowid
      t=issue_session(c,uid);c.commit();return self.reply(200,{'ok':True,'linked':bool(user and not existing)},cookie=self.cookie(t,2592000))
     if post and path in ('/api/register','/api/login'):
+     raise ApiError(410,'Вход по номеру и паролю отключён. Используйте MAX.')
+     # Legacy implementation is intentionally unreachable and kept only to avoid
+     # changing the existing database during the MAX migration.
      phone=re.sub(r'[\s()-]','',str(d.get('phone','')));password=str(d.get('password',''));require(re.fullmatch(r'\+[1-9]\d{7,14}',phone),'Введите номер в международном формате, например +7…',400);require(8<=len(password)<=128,'Пароль: от 8 до 128 символов',400)
      if path.endswith('register'):
       name=clean(d.get('name'),40);require(name,'Введите имя',400);salt=secrets.token_hex(16)
