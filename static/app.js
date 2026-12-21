@@ -1,5 +1,5 @@
 const app=document.querySelector('#app'), modal=document.querySelector('#modal');
-let me=null,home=null,homes=[],tab='tasks',filter='all',register=false;
+let me=null,home=null,homes=[],tab='tasks',filter='all';
 let invite=new URLSearchParams(location.search).get('join');
 let theme='light';
 try{if(localStorage.getItem('domio-theme')==='dark')theme='dark'}catch{}
@@ -50,8 +50,22 @@ function input(label,name,type='text',required=false){const w=el('div'),l=el('la
 function select(label,name,opts){const w=el('div'),s=el('select');s.name=name;for(const [v,t] of opts){const o=el('option','',t);o.value=v;s.append(o)}return add(w,el('label','',label),s)}
 function form(fields,txt,fn){const f=el('form'),err=el('p','error'),b=el('button','primary',txt);b.type='submit';add(f,...fields,err,b);f.onsubmit=async e=>{e.preventDefault();b.disabled=true;err.textContent='';try{await fn(new FormData(f))}catch(e){err.textContent=e.message}finally{b.disabled=false}};return f}
 function dialog(title,content){modal.replaceChildren(add(el('div','dialogtop'),el('h2','',title),button('×',()=>modal.close(),'ghost')),content);if(!modal.open)modal.showModal()}
-function auth(){const fields=[];if(register)fields.push(input('Ваше имя','name','text',true));fields.push(input('Номер телефона (+7…)','phone','tel',true),input('Пароль (от 8 символов)','password','password',true));app.replaceChildren(add(el('div','auth'),add(el('div','auth-top'),brand(),themeControl(true)),el('h1','',register?'Создайте аккаунт':'С возвращением!'),el('p','',invite?'Войдите, чтобы присоединиться к дому.':'Все домашние дела — в одном месте.'),form(fields,register?'Зарегистрироваться':'Войти',async fd=>{await api(register?'register':'login',Object.fromEntries(fd));await boot()}),button(register?'Уже есть аккаунт':'Создать аккаунт',()=>{register=!register;auth()},'ghost'),el('p','note','Номер используется как логин. SMS-подтверждения и восстановления пароля пока нет.')))}
-async function boot(){try{me=(await api('me')).user;if(!me)return auth();if(invite){try{const r=await api('join',{invite});invite=null;history.replaceState(null,'',location.pathname);return openHome(r.id)}catch(e){notify(e.message)}}homes=(await api('homes')).homes;if(homes.length===1){tab='tasks';filter='all';return openHome(homes[0].id)}await showHomes()}catch(e){notify(e.message)}}
+function maxInitData(){try{return new URLSearchParams(location.hash.slice(1)).get('WebAppData')||window.WebApp?.initData||''}catch{return ''}}
+function maxStartParam(raw){try{return new URLSearchParams(raw).get('start_param')||''}catch{return ''}}
+async function auth(){
+ const login=button('Подключение к MAX…',()=>{},'primary max-login');login.disabled=true;
+ const screen=add(el('div','auth max-auth'),add(el('div','auth-top'),brand(),themeControl(true)),add(el('div','max-mark'),'M'),el('h1','','Войдите через MAX'),el('p','',invite?'Авторизуйтесь, чтобы присоединиться к дому.':'Один безопасный вход — без пароля и SMS.'),login,el('p','note','Для использования Domio необходим аккаунт MAX. Без MAX авторизация недоступна.'));
+ app.replaceChildren(screen);
+ try{
+  const info=await api('max-info');let url=info.url;
+  if(invite)url=url.replace(/startapp=[^&]*/,'startapp='+encodeURIComponent('join_'+invite));
+  login.textContent='Войти через MAX';login.disabled=false;login.onclick=()=>{location.href=url};
+ }catch(e){login.textContent='MAX временно недоступен';login.disabled=true;notify(e.message)}
+}
+async function boot(){try{
+ const init=maxInitData();
+ if(init){const start=maxStartParam(init);if(start.startsWith('join_'))invite=start.slice(5);await api('max-auth',{initData:init});history.replaceState(null,'',location.pathname+(invite?'?join='+encodeURIComponent(invite):''));}
+ me=(await api('me')).user;if(!me)return auth();if(invite){try{const r=await api('join',{invite});invite=null;history.replaceState(null,'',location.pathname);return openHome(r.id)}catch(e){notify(e.message)}}homes=(await api('homes')).homes;if(homes.length===1){tab='tasks';filter='all';return openHome(homes[0].id)}await showHomes()}catch(e){notify(e.message);auth()}}
 async function logout(){await api('logout',{});me=null;home=null;auth()}
 function layout(){const w=el('div','layout');app.replaceChildren(w);return w}
 function header(w){add(w,add(el('header','top'),brand(),button('Мои дома',showHomes,'ghost small')))}
@@ -109,3 +123,4 @@ function renderHome(){
 setInterval(async()=>{if(home&&!modal.open&&document.visibilityState==='visible'){try{await openHome(home.home.id)}catch{}}},30000);
 applyTheme(theme);
 boot();
+

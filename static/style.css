@@ -56,3 +56,8 @@ body{min-height:100dvh}.layout{max-width:760px;padding:24px 24px 115px}.top{marg
 :root[data-theme="dark"] #toast{background:#c9e5d3;color:#14251b}
 :root[data-theme="dark"] .theme-option{background:transparent;color:#edf0ee}
 @media(max-width:520px){.auth-top{margin-bottom:32px}.theme-quick{padding:8px 6px}.top .actions{gap:2px}.theme-quick .theme-label{display:none}}
+
+/* MAX-only sign in */
+.max-auth{text-align:center}.max-auth .auth-top{text-align:left}.max-auth>p{max-width:330px;margin:0 auto 24px}.max-mark{width:72px;height:72px;margin:10px auto 24px;border-radius:22px;display:grid;place-items:center;background:#5067f2;color:#fff;font-size:31px;font-weight:850;letter-spacing:-2px;box-shadow:0 12px 32px #5067f22e}.max-login{width:100%;margin:2px 0 16px;background:#5067f2!important;color:#fff!important;padding:15px 18px;font-size:16px}.max-auth .note{max-width:350px;margin:0 auto;color:var(--muted)}
+:root[data-theme="dark"] .max-mark{background:#6579ff;box-shadow:0 12px 34px #0005}:root[data-theme="dark"] .max-login{background:#6579ff!important;color:#fff!important}
+
