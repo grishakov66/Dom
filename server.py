@@ -169,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
     raise ApiError(404,'Страница не найдена')
   except ApiError as e:self.reply(e.status,{'error':e.msg})
   except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Некорректные данные'})
-  except Exception as e: print(type(e).__name__,flush=True);self.reply(500,{'error':'Ошибка сервера'})
+  except Exception as e: print(type(e).__name__,repr(e),flush=True);self.reply(500,{'error':'Ошибка сервера'})
 if __name__=='__main__':
  port=int(os.environ.get('PORT','8000'));print(f'Domio: http://localhost:{port}',flush=True);ThreadingHTTPServer((os.environ.get('HOST','127.0.0.1'),port),Handler).serve_forever()
 
