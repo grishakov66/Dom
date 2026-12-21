@@ -19,6 +19,19 @@ with connect() as c:
  CREATE TABLE IF NOT EXISTS members(home_id INTEGER REFERENCES homes(id),user_id INTEGER REFERENCES users(id),PRIMARY KEY(home_id,user_id));
  CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY,home_id INTEGER REFERENCES homes(id),title TEXT NOT NULL,description TEXT NOT NULL,assignee INTEGER REFERENCES users(id),due TEXT NOT NULL,required INTEGER NOT NULL,status TEXT DEFAULT 'open',completed_by INTEGER REFERENCES users(id),completed_at INTEGER,photo BLOB,comment TEXT DEFAULT '');''')
 
+ # Preserve existing homes, members and tasks; migrate membership roles in place.
+ if 'role' not in {r['name'] for r in c.execute('PRAGMA table_info(members)')}:
+  c.execute("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('member','admin','coordinator','reviewer'))")
+
+ROLES={
+ 'owner': {'create','review','delete','invite','roles','all'},
+ 'admin': {'create','review','delete','invite','all'},
+ 'coordinator': {'create','all'},
+ 'reviewer': {'review','all'},
+ 'member': set()
+}
+def can(h,permission): return permission in ROLES.get(h['role'],set())
+
 def digest(password,salt): return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 def tokenhash(t): return hashlib.sha256(t.encode()).hexdigest()
 def rows(c,sql,args=()): return [dict(x) for x in c.execute(sql,args)]
@@ -55,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
   if not raw:return None,''
   row=c.execute('SELECT u.id,u.name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?',(tokenhash(raw),int(time.time()))).fetchone();return (dict(row) if row else None),raw
  def membership(self,c,h,u):
-  r=c.execute('SELECT h.* FROM homes h JOIN members m ON m.home_id=h.id WHERE h.id=? AND m.user_id=?',(h,u)).fetchone(); require(r);return r
+  r=c.execute("SELECT h.*,CASE WHEN h.owner=m.user_id THEN 'owner' ELSE m.role END AS role FROM homes h JOIN members m ON m.home_id=h.id WHERE h.id=? AND m.user_id=?",(h,u)).fetchone(); require(r);return r
  def task(self,c,t,u):
   row=c.execute('SELECT * FROM tasks WHERE id=?',(t,)).fetchone();require(row,'Задача не найдена',404); home=self.membership(c,row['home_id'],u);return row,home
  def do_GET(self):self.run(False)
@@ -83,16 +96,23 @@ class Handler(BaseHTTPRequestHandler):
      t=secrets.token_urlsafe(32);c.execute('DELETE FROM sessions WHERE expires<?',(int(time.time()),));c.execute('INSERT INTO sessions VALUES(?,?,?)',(tokenhash(t),uid,int(time.time())+2592000));c.commit();return self.reply(200,{'ok':True},cookie=self.cookie(t,2592000))
     if path=='/api/me' and not post:return self.reply(200,{'user':user})
     require(user,'Войдите в аккаунт',401);uid=user['id']
+    if post:c.execute('BEGIN IMMEDIATE')
     if post and path=='/api/logout':c.execute('DELETE FROM sessions WHERE token=?',(tokenhash(raw),));c.commit();return self.reply(200,{'ok':True},cookie=self.cookie('',0))
-    if not post and path=='/api/homes':return self.reply(200,{'homes':rows(c,'SELECT h.id,h.name,h.owner FROM homes h JOIN members m ON m.home_id=h.id WHERE m.user_id=? ORDER BY h.id',(uid,))})
+    if not post and path=='/api/homes':return self.reply(200,{'homes':rows(c,"SELECT h.id,h.name,h.owner,CASE WHEN h.owner=m.user_id THEN 'owner' ELSE m.role END AS role FROM homes h JOIN members m ON m.home_id=h.id WHERE m.user_id=? ORDER BY h.id",(uid,))})
     if post and path=='/api/create-home':
-     name=clean(d.get('name'),60);require(name,'Введите название дома',400);hid=c.execute('INSERT INTO homes(name,owner,invite) VALUES(?,?,?)',(name,uid,secrets.token_urlsafe(24))).lastrowid;c.execute('INSERT INTO members VALUES(?,?)',(hid,uid));c.commit();return self.reply(200,{'id':hid})
+     name=clean(d.get('name'),60);require(name,'Введите название дома',400);hid=c.execute('INSERT INTO homes(name,owner,invite) VALUES(?,?,?)',(name,uid,secrets.token_urlsafe(24))).lastrowid;c.execute('INSERT INTO members(home_id,user_id) VALUES(?,?)',(hid,uid));c.commit();return self.reply(200,{'id':hid})
     if post and path=='/api/join':
-     r=c.execute('SELECT id FROM homes WHERE invite=?',(clean(d.get('invite'),100),)).fetchone();require(r,'Приглашение недействительно',404);c.execute('INSERT OR IGNORE INTO members VALUES(?,?)',(r['id'],uid));c.commit();return self.reply(200,{'id':r['id']})
+     r=c.execute('SELECT id FROM homes WHERE invite=?',(clean(d.get('invite'),100),)).fetchone();require(r,'Приглашение недействительно',404);c.execute('INSERT OR IGNORE INTO members(home_id,user_id) VALUES(?,?)',(r['id'],uid));c.commit();return self.reply(200,{'id':r['id']})
     if not post and path.startswith('/api/home/'):
-     hid=integer(path.rsplit('/',1)[1]);h=self.membership(c,hid,uid);admin=h['owner']==uid; members=rows(c,'SELECT u.id,u.name FROM users u JOIN members m ON m.user_id=u.id WHERE m.home_id=? ORDER BY u.name',(hid,));tasks=rows(c,'''SELECT t.id,t.title,t.description,t.assignee,t.due,t.required,t.status,t.completed_by,t.completed_at,t.comment,t.photo IS NOT NULL AS has_photo,u.name AS assignee_name,v.name AS completed_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee LEFT JOIN users v ON v.id=t.completed_by WHERE t.home_id=? AND (? OR t.assignee IS NULL OR t.assignee=? OR t.completed_by=?) ORDER BY t.id DESC''',(hid,admin,uid,uid));return self.reply(200,{'home':{'id':hid,'name':h['name'],'admin':admin,'owner':h['owner'],'invite':h['invite'] if admin else None},'members':members,'tasks':tasks})
+     hid=integer(path.rsplit('/',1)[1]);h=self.membership(c,hid,uid);admin=h['role'] in ('owner','admin'); members=rows(c,"SELECT u.id,u.name,CASE WHEN u.id=? THEN 'owner' ELSE m.role END AS role FROM users u JOIN members m ON m.user_id=u.id WHERE m.home_id=? ORDER BY u.name",(h['owner'],hid));tasks=rows(c,'''SELECT t.id,t.title,t.description,t.assignee,t.due,t.required,t.status,t.completed_by,t.completed_at,t.comment,t.photo IS NOT NULL AS has_photo,u.name AS assignee_name,v.name AS completed_name FROM tasks t LEFT JOIN users u ON u.id=t.assignee LEFT JOIN users v ON v.id=t.completed_by WHERE t.home_id=? AND (? OR t.assignee IS NULL OR t.assignee=? OR t.completed_by=?) ORDER BY t.id DESC''',(hid,can(h,'all'),uid,uid));return self.reply(200,{'home':{'id':hid,'name':h['name'],'admin':admin,'owner':h['owner'],'role':h['role'],'permissions':sorted(ROLES.get(h['role'],set())),'invite':h['invite'] if can(h,'invite') else None},'members':members,'tasks':tasks})
+    if post and path=='/api/set-role':
+     hid=integer(d.get('home'));h=self.membership(c,hid,uid);require(can(h,'roles'),'Только владелец может менять роли')
+     target=integer(d.get('user'));role=d.get('role');require(isinstance(role,str) and role in ('member','admin','coordinator','reviewer'),'Неизвестная роль',400)
+     require(target!=h['owner'],'Роль владельца нельзя изменить')
+     self.membership(c,hid,target)
+     c.execute('UPDATE members SET role=? WHERE home_id=? AND user_id=?',(role,hid,target));c.commit();return self.reply(200,{'ok':True})
     if post and path=='/api/create-task':
-     hid=integer(d.get('home'));h=self.membership(c,hid,uid);require(h['owner']==uid);title=clean(d.get('title'),100);require(title,'Введите название задачи',400);assignee=integer(d['assignee']) if d.get('assignee') else None
+     hid=integer(d.get('home'));h=self.membership(c,hid,uid);require(can(h,'create'));title=clean(d.get('title'),100);require(title,'Введите название задачи',400);assignee=integer(d['assignee']) if d.get('assignee') else None
      if assignee:self.membership(c,hid,assignee)
      due=clean(d.get('due'),10);require(not due or re.fullmatch(r'\d{4}-\d{2}-\d{2}',due),'Некорректная дата',400);c.execute('INSERT INTO tasks(home_id,title,description,assignee,due,required) VALUES(?,?,?,?,?,?)',(hid,title,clean(d.get('description'),1000),assignee,due,int(bool(d.get('required')))));c.commit();return self.reply(200,{'ok':True})
     if post and path in ('/api/complete','/api/review','/api/delete-task'):
@@ -100,15 +120,15 @@ class Handler(BaseHTTPRequestHandler):
      if path.endswith('complete'):
       require(t['status']=='open' and t['assignee'] in (None,uid),'Задача недоступна');photo=photo_bytes(d.get('photo'));require(not t['required'] or photo,'Прикрепите фотографию',400);cur=c.execute("UPDATE tasks SET status='review',completed_by=?,completed_at=?,photo=?,comment=? WHERE id=? AND status='open'",(uid,int(time.time()),photo,clean(d.get('comment'),500),tid));require(cur.rowcount,'Задача уже отправлена',409)
      elif path.endswith('review'):
-      require(h['owner']==uid and t['status']=='review');approve=d.get('approve') is True;c.execute("UPDATE tasks SET status=? WHERE id=?",('done' if approve else 'open',tid));
+      require(can(h,'review') and t['status']=='review');approve=d.get('approve') is True;c.execute("UPDATE tasks SET status=? WHERE id=?",('done' if approve else 'open',tid));
       if not approve:c.execute("UPDATE tasks SET completed_by=NULL,completed_at=NULL,photo=NULL,comment='' WHERE id=?",(tid,))
      else:
-      require(h['owner']==uid);c.execute('DELETE FROM tasks WHERE id=?',(tid,))
+      require(can(h,'delete'));c.execute('DELETE FROM tasks WHERE id=?',(tid,))
      c.commit();return self.reply(200,{'ok':True})
     if post and path=='/api/rotate-invite':
-     hid=integer(d.get('home'));h=self.membership(c,hid,uid);require(h['owner']==uid);c.execute('UPDATE homes SET invite=? WHERE id=?',(secrets.token_urlsafe(24),hid));c.commit();return self.reply(200,{'ok':True})
+     hid=integer(d.get('home'));h=self.membership(c,hid,uid);require(can(h,'invite'));c.execute('UPDATE homes SET invite=? WHERE id=?',(secrets.token_urlsafe(24),hid));c.commit();return self.reply(200,{'ok':True})
     if not post and path.startswith('/api/photo/'):
-     t,h=self.task(c,integer(path.rsplit('/',1)[1]),uid);require(h['owner']==uid or t['completed_by']==uid);require(t['photo'],'Фото отсутствует',404);return self.reply(200,t['photo'],'image/jpeg')
+     t,h=self.task(c,integer(path.rsplit('/',1)[1]),uid);require(can(h,'review') or t['completed_by']==uid);require(t['photo'],'Фото отсутствует',404);return self.reply(200,t['photo'],'image/jpeg')
     raise ApiError(404,'Страница не найдена')
   except ApiError as e:self.reply(e.status,{'error':e.msg})
   except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Некорректные данные'})
